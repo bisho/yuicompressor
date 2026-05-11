@@ -1,0 +1,21 @@
+{
+  "scan_date": "2026-05-11T23:08:00Z",
+  "repository": "bisho/yuicompressor",
+  "branch": "cursor/at-rest-security-review-ad25",
+  "findings": [
+    {
+      "severity": "medium",
+      "location": "src/com/yahoo/platform/yui/compressor/CssCompressor.java:62-71",
+      "description": "Infinite loop Denial of Service in `extractDataUrls` method. When processing CSS input containing an unquoted `url(data:...)` pattern where the closing `)` character does not exist anywhere in the CSS string, the while loop enters an infinite loop. The `css.indexOf(terminator, endIndex+1)` call returns -1 when the terminator is not found, causing `endIndex` to become -1. The loop condition `endIndex+1 <= maxIndex` evaluates to `0 <= maxIndex` which is always true for non-empty input. On the next iteration, `indexOf(terminator, 0)` searches from the beginning but still finds nothing, repeating indefinitely.",
+      "impact": "An attacker who can supply malicious CSS input to the YUI Compressor (e.g., via a build pipeline, CI/CD system, or any automation that minifies untrusted CSS) can cause the process to hang indefinitely, consuming 100% CPU on one core. This blocks build pipelines and can exhaust CI/CD resources. The payload is as small as 12 characters: `url(data:x` with no `)` in the file.",
+      "verified": true,
+      "attack_path": "1. Attacker identifies a system using YUI Compressor to minify CSS (build pipeline, CI/CD, web service).\n2. Attacker submits CSS containing a malformed data URL without a closing parenthesis, e.g.: `a{b:url(data:x`\n3. The `extractDataUrls` regex `url\\(\\s*([\"']?)data\\:` matches the input.\n4. Since the URL is unquoted, the terminator is set to `)`.\n5. `css.indexOf(\")\", endIndex+1)` returns -1 (no `)` in input).\n6. `endIndex` becomes -1; loop condition `0 <= maxIndex` is true.\n7. Next iteration: `css.indexOf(\")\", 0)` still returns -1.\n8. Steps 6-7 repeat infinitely — process hangs consuming CPU forever.",
+      "evidence": [
+        "src/com/yahoo/platform/yui/compressor/CssCompressor.java:62-71",
+        "ports/js/cssmin.js:66-76"
+      ],
+      "remediation": "Add a check for `indexOf` returning -1 to break out of the loop. For example:\n\n```java\nwhile(foundTerminator == false && endIndex+1 <= maxIndex) {\n    endIndex = css.indexOf(terminator, endIndex+1);\n    if (endIndex == -1) {\n        break; // terminator not found, exit loop\n    }\n    if ((endIndex > 0) && (css.charAt(endIndex-1) != '\\\\')) {\n        foundTerminator = true;\n        if (!\")\".equals(terminator)) {\n            endIndex = css.indexOf(\")\", endIndex);\n            if (endIndex == -1) {\n                foundTerminator = false;\n                break;\n            }\n        }\n    }\n}\n```\n\nThe same fix should be applied to `ports/js/cssmin.js`.",
+      "poc_video_notes": "Video PoC not feasible for a CLI build tool DoS — the exploit is trivially demonstrated by running: `echo 'a{b:url(data:x' | java -jar yuicompressor.jar --type css` which will hang indefinitely."
+    }
+  ]
+}
